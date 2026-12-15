@@ -144,7 +144,7 @@ Rules:
 - Never add facts, numbers or opinions. A leak or rumour must still read as a leak or rumour.
 - NO English words and no Latin letters at all, except the game name such as FC26. Use these terms:
   SBC = تحديات (one SBC = تحدي), Objectives = مهام, Icon / Base Icon = ايكون, Hero = هيرو, Evolution = تطوير,
-  TOTY = تشكيلة السنة, TOTW = تشكيلة الأسبوع, TOTS = تشكيلة الموسم, Chemistry = انسجام, PlayStyle = بلاي ستايل,
+  TOTY = تشكيلة السنة, TOTW = تشكيلة الأسبوع, TOTS = تشكيلة الموسم, Chemistry = تناغم, PlayStyle = بلاي ستايل,
   Champions = فوت تشامبيونز, Rivals = رايفلز, Squad Battles = سكواد باتلز, Draft = درافت, Pack = باك, Coins = كوينز,
   Division = ديفجن, Casual = كاجوال, Winter Wildcards = وايلد كاردز الشتوية.
   Any other English name: write it in Arabic letters the way players say it.
@@ -182,7 +182,7 @@ def is_persian(text):
 # احتياط: لو الموديل ترك المصطلح بالإنجليزي نبدله هنا
 TERMS = [(r"(?:base\s+)?icons?", "ايكون"), (r"sbcs?", "تحديات"), (r"objectives?", "مهام"),
          (r"evolutions?|evos?", "تطوير"), (r"toty", "تشكيلة السنة"), (r"totw", "تشكيلة الأسبوع"),
-         (r"tots", "تشكيلة الموسم"), (r"hero(?:es)?", "هيرو"), (r"chemistry", "انسجام"),
+         (r"tots", "تشكيلة الموسم"), (r"hero(?:es)?", "هيرو"), (r"chemistry", "تناغم"),
          (r"play\s?styles?", "بلاي ستايل"), (r"squad battles", "سكواد باتلز"),
          (r"(?:fut )?champions", "فوت تشامبيونز"), (r"rivals", "رايفلز"), (r"packs?", "باك")]
 
