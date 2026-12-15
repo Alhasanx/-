@@ -205,11 +205,12 @@ def write_arabic(post):
         res = gemini(prompt, TEXT_SCHEMA)
         if res["is_ad"]:
             return res
-        res["title"] = arabize(res["title"])
-        res["points"] = [{"text": arabize(p["text"]), "details": [arabize(d) for d in p["details"]]}
+        raw = json.dumps([res["title"], res["points"]], ensure_ascii=False)
+        res["title"] = arabize(clean(res["title"]))
+        res["points"] = [{"text": arabize(clean(p["text"])), "details": [arabize(clean(d)) for d in p["details"]]}
                          for p in res["points"]]
         words = " ".join([res["title"]] + [x for p in res["points"] for x in [p["text"], *p["details"]]])
-        if not is_persian(words):
+        if not is_persian(raw):
             if not has_english(words):
                 return res
             good = res
@@ -219,6 +220,20 @@ def write_arabic(post):
     if good:   # عربي سليم وبقت فيه كلمة إنجليزية: ننشره أفضل من ضياع الخبر
         return good
     raise Retry("النص طلع فارسي بعد 3 محاولات")
+
+
+WOMEN_PROMPT = """Find every woman and girl visible in this image, so they can be covered.
+Include people in the background and crowd, partly visible, seen from behind, in drawings,
+on screens, on posters and on player cards. Do not include men or boys.
+Ignore areas already fully blurred.
+For each one return box_2d = [ymin, xmin, ymax, xmax] normalized 0-1000, covering ALL that is visible
+of her: hair, face, arms, body and legs. Return an empty list if there are none."""
+WOMEN_SCHEMA = {"type": "OBJECT", "required": ["women"], "properties": {"women": {
+    "type": "ARRAY", "items": {"type": "OBJECT", "required": ["box_2d"], "properties": {
+        "box_2d": {"type": "ARRAY", "items": {"type": "INTEGER"}}}}}}}
+
+
+EMOJI = re.compile("[\U0001F000-\U0001FAFF\u2190-\u21ff\u2300-\u23ff\u2600-\u27bf\u2b00-\u2bff\ufe0f\u200d]+")
 
 
 def clean(text):
