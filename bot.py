@@ -226,11 +226,26 @@ WOMEN_PROMPT = """Find every woman and girl visible in this image, so they can b
 Include people in the background and crowd, partly visible, seen from behind, in drawings,
 on screens, on posters and on player cards. Do not include men or boys.
 Ignore areas already fully blurred.
-For each one return box_2d = [ymin, xmin, ymax, xmax] normalized 0-1000, covering ALL that is visible
-of her: hair, face, arms, body and legs. Return an empty list if there are none."""
-WOMEN_SCHEMA = {"type": "OBJECT", "required": ["women"], "properties": {"women": {
-    "type": "ARRAY", "items": {"type": "OBJECT", "required": ["box_2d"], "properties": {
-        "box_2d": {"type": "ARRAY", "items": {"type": "INTEGER"}}}}}}}
+
+All boxes are [ymin, xmin, ymax, xmax] normalized 0-1000.
+
+women: one entry for each woman or girl.
+- box_2d: tight around ALL that is visible of her: hair, face, neck, arms, body and legs.
+  On a player card this is only her picture, NOT the whole card: stop where the name and stats begin.
+- head_2d: tight around her head: all the hair, face and neck.
+
+keep: only if there are women. The printed information on or next to them that readers need, so it stays readable:
+overall rating, position, player name, the row of stats, nation flag, league logo, club badge, PlayStyle icons,
+skill and weak foot stars, prices, titles and other printed text.
+- One tight box per item (one box for the whole stats row). Never draw a keep box around her face, hair or skin.
+
+Return empty lists if there are no women."""
+_BOX = {"type": "ARRAY", "items": {"type": "INTEGER"}}
+WOMEN_SCHEMA = {"type": "OBJECT", "required": ["women", "keep"], "properties": {
+    "women": {"type": "ARRAY", "items": {"type": "OBJECT", "required": ["box_2d", "head_2d"],
+                                         "properties": {"box_2d": _BOX, "head_2d": _BOX}}},
+    "keep": {"type": "ARRAY", "items": {"type": "OBJECT", "required": ["box_2d", "label"],
+                                        "properties": {"box_2d": _BOX, "label": _S}}}}}
 
 
 EMOJI = re.compile("[\U0001F000-\U0001FAFF\u2190-\u21ff\u2300-\u23ff\u2600-\u27bf\u2b00-\u2bff\ufe0f\u200d]+")
@@ -266,21 +281,45 @@ def jpeg(img):
     return b.getvalue()
 
 
-def cover(img, boxes):
-    """يموه المناطق تمويها كاملا. يرجع الصورة ونسبة المغطى منها."""
+def to_px(b, size, pad=0.0):
+    """من 0-1000 إلى بكسل، مع هامش نسبي."""
+    if len(b) != 4:
+        raise ValueError("box")
+    (y1, y2), (x1, x2) = sorted((b[0], b[2])), sorted((b[1], b[3]))
+    px, py = (x2 - x1) * pad, (y2 - y1) * pad
+    w, h = size
+    box = [max(0, (x1 - px) / 1000 * w), max(0, (y1 - py) / 1000 * h),
+           min(w - 1, (x2 + px) / 1000 * w), min(h - 1, (y2 + py) / 1000 * h)]
+    if box[2] - box[0] < 1 or box[3] - box[1] < 1:
+        raise ValueError("box")
+    return box
+
+
+def cover(img, women, keep=(), extra=()):
+    """يموه النساء ويترك بيانات الكرت. الأولوية: الرأس وما اكتُشف لاحقا، ثم البيانات، ثم الجسم."""
     w, h = img.size
     mask = Image.new("L", img.size, 0)
     d = ImageDraw.Draw(mask)
-    for b in boxes:
-        if len(b) != 4:
-            raise ValueError("box")
-        y1, x1, y2, x2 = b
-        y1, y2, x1, x2 = min(y1, y2), max(y1, y2), min(x1, x2), max(x1, x2)
-        px, py = max(8, (x2 - x1) * .06), max(8, (y2 - y1) * .05)
-        box = [max(0, (x1 - px) / 1000 * w), max(0, (y1 - py) / 1000 * h),
-               min(w - 1, (x2 + px) / 1000 * w), min(h - 1, (y2 + py) / 1000 * h)]
-        r = min(box[2] - box[0], box[3] - box[1]) * .12
-        d.rounded_rectangle(box, r, fill=255)
+
+    def rounded(box, fill, k=.12):
+        d.rounded_rectangle(box, min(box[2] - box[0], box[3] - box[1]) * k, fill=fill)
+
+    bodies = [to_px(x["box_2d"], img.size, .03) for x in women]
+    for b in bodies:
+        rounded(b, 255)
+    biggest = max([(b[2] - b[0]) * (b[3] - b[1]) for b in bodies], default=0)
+    for k in keep:
+        try:
+            b = to_px(k["box_2d"], img.size, .03)
+        except ValueError:
+            continue
+        # مربع بيانات كبير غالبا غلطة، وممكن يكشفها
+        if (b[2] - b[0]) * (b[3] - b[1]) <= biggest * .25:
+            rounded(b, 0, .2)
+    for x in women:
+        d.ellipse(to_px(x["head_2d"], img.size, .04), fill=255)
+    for e in extra:
+        rounded(to_px(e, img.size, .05), 255)
     share = mask.histogram()[255] / (w * h)
     # تصغير شديد ثم تكبير: التفاصيل تُحذف فعلا وما يمكن استرجاعها
     s = 14 / max(w, h)
@@ -293,14 +332,17 @@ def safe_image(raw):
     """ترجع صورة جاهزة للنشر، أو None إذا ما نقدر نضمنها."""
     img = Image.open(io.BytesIO(raw)).convert("RGB")
     img.thumbnail((1600, 1600))
-    original, boxes = img, []
-    for _ in range(3):
-        found = [x["box_2d"] for x in gemini(WOMEN_PROMPT, WOMEN_SCHEMA, jpeg(img))["women"]]
-        if not found:
+    original, women, keep, extra = img, [], [], []
+    for n in range(3):
+        res = gemini(WOMEN_PROMPT, WOMEN_SCHEMA, jpeg(img))
+        if not res["women"]:
             return jpeg(img)
-        boxes += found
+        if n == 0:
+            women, keep = res["women"], res["keep"]
+        else:   # بقى شيء ظاهر: نغطيه بدون استثناء البيانات
+            extra += [x["box_2d"] for x in res["women"]]
         try:
-            img, share = cover(original, boxes)
+            img, share = cover(original, women, keep, extra)
         except ValueError:
             return None
         if share > MAX_COVERED:
