@@ -36,6 +36,7 @@ MAX_PER_RUN = int(env("MAX_PER_RUN", "5"))
 MAX_COVERED = 0.60   # لو التغطية أكثر من 60% من الصورة ننشر النص بدونها
 MAX_TRIES = 5
 STATE = HERE / "state.json"
+PROBLEMS = []   # أي مشكلة تخلي التشغيلة حمراء في GitHub عشان تبين
 
 
 class Retry(Exception):
@@ -113,7 +114,7 @@ def gemini(prompt, schema, image=None):
                 out = r.json()["candidates"][0]["content"]["parts"]
                 return json.loads("".join(p.get("text", "") for p in out if not p.get("thought")))
             err = f"{model}: {r.status_code} {r.text[:200]}"
-            down = down and r.status_code != 400
+            down = down and r.status_code in (429, 500, 502, 503, 504)
         except requests.RequestException as e:
             err = f"{model}: {type(e).__name__}"
         except (KeyError, IndexError, ValueError) as e:
@@ -434,10 +435,12 @@ def run(test=False):
                     log(ch, p["id"], handle(ch, p))
                 except Down as e:
                     log(ch, p["id"], "أنتظر:", e)
+                    PROBLEMS.append(str(e))
                     break
                 except Exception as e:
                     s["tries"] += 1
                     log(ch, p["id"], "فشل", s["tries"], e)
+                    PROBLEMS.append(str(e))
                     if s["tries"] < MAX_TRIES:
                         save(state)
                         break   # نحافظ على الترتيب ونعيد نفس الخبر المرة الجاية
@@ -446,6 +449,7 @@ def run(test=False):
                 save(state)
         except Exception as e:
             log(ch, "خطأ:", e)
+            PROBLEMS.append(str(e))
             if test:
                 sys.exit(1)
 
@@ -460,6 +464,8 @@ if __name__ == "__main__":
         run(test=True)
     elif "--once" in sys.argv:
         run()
+        if PROBLEMS:
+            sys.exit("المشكلة: " + PROBLEMS[-1][:300])
     else:
         while True:
             run()
