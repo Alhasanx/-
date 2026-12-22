@@ -348,7 +348,7 @@ def safe_image(raw):
     full = img
     check = img.copy()
     check.thumbnail((1600, 1600))   # الفحص على نسخة مصغرة، والنشر بالحجم الأصلي
-    img = check
+    img = img_check = check
     original, women, keep, extra = full, [], [], []
     for n in range(3):
         res = gemini(WOMEN_PROMPT, WOMEN_SCHEMA, jpeg(img if n == 0 else img_check))
