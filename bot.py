@@ -291,7 +291,7 @@ def compose(res):
 # ---------- التغطية ----------
 def jpeg(img):
     b = io.BytesIO()
-    img.save(b, "JPEG", quality=92)
+    img.save(b, "JPEG", quality=97, subsampling=0)
     return b.getvalue()
 
 
@@ -345,18 +345,23 @@ def cover(img, women, keep=(), extra=()):
 def safe_image(raw):
     """ترجع صورة جاهزة للنشر، أو None إذا ما نقدر نضمنها."""
     img = Image.open(io.BytesIO(raw)).convert("RGB")
-    img.thumbnail((1600, 1600))
-    original, women, keep, extra = img, [], [], []
+    full = img
+    check = img.copy()
+    check.thumbnail((1600, 1600))   # الفحص على نسخة مصغرة، والنشر بالحجم الأصلي
+    img = check
+    original, women, keep, extra = full, [], [], []
     for n in range(3):
-        res = gemini(WOMEN_PROMPT, WOMEN_SCHEMA, jpeg(img))
+        res = gemini(WOMEN_PROMPT, WOMEN_SCHEMA, jpeg(img if n == 0 else img_check))
         if not res["women"]:
-            return jpeg(img)
+            return raw if n == 0 else jpeg(img)   # ما فيها بنات: ننشر الملف الأصلي بدون أي ضغط
         if n == 0:
             women, keep = res["women"], res["keep"]
         else:   # بقى شيء ظاهر: نغطيه بدون استثناء البيانات
             extra += [x["box_2d"] for x in res["women"]]
         try:
             img, share = cover(original, women, keep, extra)
+            img_check = img.copy()
+            img_check.thumbnail((1600, 1600))
         except ValueError:
             return None
         if share > MAX_COVERED:
