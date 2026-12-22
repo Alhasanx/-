@@ -4,7 +4,8 @@ python bot.py          يشتغل باستمرار (كل CHECK_SECONDS)
 python bot.py --once   يفحص مرة ويطلع (GitHub Actions)
 python bot.py --test   ينشر آخر خبر الآن للتجربة
 """
-import base64, io, json, os, re, sys, time
+import base64, io, json, os, re, subprocess, sys, time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -30,13 +31,13 @@ TARGET = env("TARGET_CHANNEL")
 SOURCES = [re.sub(r"^(https?://)?t\.me/(s/)?|^@", "", s.strip()).strip("/")
            for s in env("SOURCE_CHANNELS").split(",") if s.strip()]
 MODELS = [m.strip() for m in env(
-    "GEMINI_MODELS", "gemini-3.8-flash,gemini-3.5-flash,gemini-3.1-flash-lite").split(",")]
+    "GEMINI_MODELS", "gemini-3.5-flash,gemini-3.1-flash-lite,gemini-2.5-flash").split(",")]
 SHOW_SOURCE = env("SHOW_SOURCE", "0") == "1"
 CHECK_SECONDS = int(env("CHECK_SECONDS", "60"))
-MAX_PER_RUN = int(env("MAX_PER_RUN", "5"))
+MAX_PER_RUN = int(env("MAX_PER_RUN", "20"))
 MAX_COVERED = 0.60   # لو التغطية أكثر من 60% من الصورة ننشر النص بدونها
 MAX_TRIES = 5
-MAX_AGE_HOURS = 6   # بعد أي توقف ما ينزل أخبار قديمة دفعة وحدة
+MAX_AGE_HOURS = 12  # بعد أي توقف ما ينزل أخبار قديمة دفعة وحدة
 STATE = HERE / "state.json"
 PROBLEMS = []   # أي مشكلة تخلي التشغيلة حمراء في GitHub عشان تبين
 
@@ -409,15 +410,16 @@ def handle(channel, post):
     text, bold = compose(res)
     if not text or re.search(r"لا (توجد|يوجد) (أ|ا)خبار|لا جديد", text):
         return "ما فيه خبر، تخطيته"
-    images, dropped = [], 0
-    for url in post["images"]:
+    def check(url):
         r = requests.get(url, timeout=60)
         r.raise_for_status()
-        safe = safe_image(r.content)
-        if safe:
-            images.append(safe)
-        else:
-            dropped += 1
+        return safe_image(r.content)
+
+    # كل صور الألبوم تنفحص مع بعض بدل وحدة وحدة
+    with ThreadPoolExecutor(4) as pool:
+        results = list(pool.map(check, post["images"]))
+    images = [x for x in results if x]
+    dropped = len(results) - len(images)
     if not text and not images:
         return "ما فيه شيء ينشر"
     if SHOW_SOURCE:
@@ -430,6 +432,15 @@ def save(state):
     tmp = STATE.with_suffix(".tmp")
     tmp.write_text(json.dumps(state, indent=1), encoding="utf-8")
     tmp.replace(STATE)
+    if env("PUSH_STATE") == "1":   # في GitHub: نحفظ التقدم فورا عشان لو انقطع ما يعيد الأخبار
+        git = lambda *a: subprocess.run(["git", "-C", str(HERE), *a], capture_output=True, text=True)
+        git("add", "state.json")
+        if git("diff", "--cached", "--quiet").returncode:
+            git("commit", "-qm", "state")
+            for _ in range(3):
+                if git("push", "-q").returncode == 0:
+                    break
+                git("pull", "-q", "--rebase")
 
 
 def run(test=False):
@@ -480,6 +491,13 @@ if __name__ == "__main__":
         sys.exit(0 if "--once" in sys.argv else 1)   # الفحص المجدول يسكت لين تكتمل الإعدادات
     if "--test" in sys.argv:
         run(test=True)
+    elif "--loop-minutes" in sys.argv:
+        # يشتغل باستمرار داخل تشغيلة GitHub وحدة، ويفحص كل CHECK_SECONDS
+        end = time.time() + 60 * int(sys.argv[sys.argv.index("--loop-minutes") + 1])
+        while time.time() < end:
+            run()
+            PROBLEMS.clear()
+            time.sleep(CHECK_SECONDS)
     elif "--once" in sys.argv:
         run()
         if PROBLEMS:
