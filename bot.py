@@ -13,6 +13,8 @@ import requests
 from bs4 import BeautifulSoup
 from PIL import Image, ImageDraw, ImageFilter
 
+import tgaccount
+
 HERE = Path(__file__).resolve().parent
 for name in (".env", "config.env"):   # المفاتيح في .env فقط، والقنوات في config.env
     if (HERE / name).exists():
@@ -89,6 +91,16 @@ def parse(html):
 
 
 def fetch(channel, last):
+    if tgaccount.available():   # بحساب تلقرام: الصور الأصلية
+        try:
+            return tgaccount.fetch(channel, last)
+        except Exception as e:
+            log(channel, "الحساب ما اشتغل، أرجع للطريقة العادية:", e)
+            PROBLEMS.append(f"حساب تلقرام: {e}")
+    return fetch_web(channel, last)
+
+
+def fetch_web(channel, last):
     found, before = {}, None
     for _ in range(5):
         r = requests.get(f"https://t.me/s/{channel}", params={"before": before} if before else None,
@@ -415,14 +427,19 @@ def handle(channel, post):
     text, bold = compose(res)
     if not text or re.search(r"لا (توجد|يوجد) (أ|ا)خبار|لا جديد", text):
         return "ما فيه خبر، تخطيته"
-    def check(url):
-        r = requests.get(url, timeout=60)
-        r.raise_for_status()
-        return safe_image(r.content)
+    def check(src):
+        if isinstance(src, str):
+            r = requests.get(src, timeout=60)
+            r.raise_for_status()
+            src = r.content
+        return safe_image(src) if src else None
+
+    # تحميل الحساب لازم يكون في الخيط الرئيسي، والفحص بعدها بالتوازي
+    sources = [s if isinstance(s, str) else tgaccount.media_bytes(s) for s in post["images"]]
 
     # كل صور الألبوم تنفحص مع بعض بدل وحدة وحدة
     with ThreadPoolExecutor(4) as pool:
-        results = list(pool.map(check, post["images"]))
+        results = list(pool.map(check, sources))
     images = [x for x in results if x]
     dropped = len(results) - len(images)
     if not text and not images:
